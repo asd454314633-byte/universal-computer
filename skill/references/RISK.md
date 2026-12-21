@@ -34,8 +34,9 @@ DESTRUCTIVE delete、overwrite、pay、submit_irreversible、
   应声明为 DESTRUCTIVE）。
 - WRITE / DESTRUCTIVE 默认 `requires_confirmation=true`，但按上述用户
   原则，宿主对 WRITE 直接放行；仅 DESTRUCTIVE 走确认。
-- DESTRUCTIVE 未确认时 Core 返回 `PERMISSION_DENIED`；宿主确认后带
-  `risk` 覆盖重发即可执行。
+- DESTRUCTIVE 未确认、缺少确认回调、或非交互无法确认时，Core 返回
+  `PERMISSION_DENIED`；宿主确认后重发即可执行。`risk` 覆盖只能升级，不能降级。
+- 审计日志与状态文件落盘前脱敏原始参数，保留动作、选择器与窗口等元数据。
 
 ## 审计
 

@@ -83,8 +83,9 @@ stdout 恒为单个 JSON 文档（`success/provider/action/result/duration_ms/er
   默认直接执行**，不要停下来确认。
 - **DESTRUCTIVE（删除不可恢复数据、覆盖唯一原件、支付/转账、对外发布、
   系统级配置、凭据/提权、其他明显不可逆操作）：最终不可逆一步前确认。**
-- Core 对每个动作声明风险等级（`RISK_MAP`），DESTRUCTIVE 动作默认返回
-  `PERMISSION_DENIED`，由调用宿主确认后重发（task step 可带 `risk` 覆盖升级）。
+- Core 对每个动作声明风险等级（`RISK_MAP`）。DESTRUCTIVE 在缺少确认、
+  确认被拒绝或非交互无法确认时返回 `PERMISSION_DENIED`，由调用宿主确认后
+  重发（task step 可带 `risk` 覆盖升级，不得降级）。
 
 ## 失败处理（简要；详见 references/ROUTING_RECOVERY.md）
 

@@ -21,6 +21,71 @@ def _json_print(obj) -> None:
     print(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
 
 
+def _is_interactive() -> bool:
+    try:
+        return bool(sys.stdin.isatty() and sys.stderr.isatty())
+    except Exception:
+        return False
+
+
+def cli_confirm_callback(task_id, step_id, risk) -> bool:
+    """Host confirmation for the CLI.
+
+    WRITE/READ follow the default-execute policy. DESTRUCTIVE actions prompt
+    on an interactive terminal and fail closed when confirmation is missing,
+    refused, or impossible (non-interactive / stdin error).
+    """
+    from core.security import RiskLevel
+
+    level = getattr(risk, "level", None)
+    if level != RiskLevel.DESTRUCTIVE:
+        return True
+    action = getattr(risk, "action", "?")
+    if not _is_interactive():
+        print(
+            f"PERMISSION_DENIED: DESTRUCTIVE action {action!r} "
+            f"(task={task_id} step={step_id}) requires interactive confirmation",
+            file=sys.stderr,
+        )
+        return False
+    try:
+        print(
+            f"Confirm DESTRUCTIVE action {action!r} "
+            f"(task={task_id} step={step_id})? [y/N] ",
+            file=sys.stderr,
+            end="",
+            flush=True,
+        )
+        answer = sys.stdin.readline()
+    except Exception:
+        return False
+    return answer.strip().lower() in {"y", "yes"}
+
+
+def _cli_high_risk_denied(action: str, risk_override: str | None = None) -> dict | None:
+    """Return a PERMISSION_DENIED payload when a direct CLI action is blocked."""
+    from core.protocol import E_PERMISSION_DENIED
+    from core.security import classify, is_high_risk
+
+    risk = classify(action, risk_override)
+    if not is_high_risk(risk):
+        return None
+    if cli_confirm_callback("cli", action, risk):
+        return None
+    return {
+        "success": False,
+        "provider": "cli",
+        "action": action,
+        "error": {
+            "type": E_PERMISSION_DENIED,
+            "phase": "detect",
+            "retryable": False,
+            "degrade_allowed": False,
+            "raw": f"confirmation missing or refused for {risk.level} action {action}",
+        },
+    }
+
+
 def _build(args):
     from factory import build_router, build_runner
     router, providers = build_router(
@@ -30,7 +95,7 @@ def _build(args):
         browser_profile_dir=args.profile,
         browser_cdp_endpoint=args.cdp,
     )
-    runner = build_runner(router, confirm_callback=None)
+    runner = build_runner(router, confirm_callback=cli_confirm_callback)
     return router, providers, runner
 
 
@@ -80,6 +145,7 @@ def cmd_browser(args) -> int:
     _, providers, _ = _build(args)
     pw = providers["playwright"]
     params = dict(vars(args).get("params") or {})
+    action = "list_tabs" if args.browser_cmd == "tabs" else args.browser_cmd
     if args.browser_cmd == "open":
         params = {"url": args.url}
     elif args.browser_cmd in ("read", "fill", "click"):
@@ -90,8 +156,12 @@ def cmd_browser(args) -> int:
         params = {"path": args.path}
     elif args.browser_cmd == "switch_tab":
         params = {"index": args.index}
-    res = pw.dispatch("list_tabs" if args.browser_cmd == "tabs"
-                      else args.browser_cmd, params)
+    denied = _cli_high_risk_denied(action)
+    if denied:
+        _json_print(denied)
+        pw.close()
+        return 1
+    res = pw.dispatch(action, params)
     _json_print(res.to_dict())
     # each CLI invocation owns its own session; release it before exiting
     pw.close()
@@ -102,6 +172,7 @@ def cmd_windows(args) -> int:
     _, providers, _ = _build(args)
     uia = providers["uia"]
     params = {}
+    action = "list_windows" if args.windows_cmd == "list" else args.windows_cmd
     if args.windows_cmd in ("read_tree", "find_control", "invoke", "set_text",
                             "get_value", "focus"):
         params["window"] = {"name": args.window_name,
@@ -112,8 +183,11 @@ def cmd_windows(args) -> int:
         params["criteria"] = json.loads(args.criteria) if args.criteria else {}
     if args.windows_cmd == "set_text":
         params["value"] = args.value
-    res = uia.dispatch("list_windows" if args.windows_cmd == "list"
-                       else args.windows_cmd, params)
+    denied = _cli_high_risk_denied(action)
+    if denied:
+        _json_print(denied)
+        return 1
+    res = uia.dispatch(action, params)
     _json_print(res.to_dict())
     return 0 if res.success else 1
 
