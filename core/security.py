@@ -1,8 +1,9 @@
-"""Security model: action risk declaration only.
+"""Security model: action risk classification and confirmation policy.
 
-The core DECLARES the risk level of every action. Whether/how to confirm is
-the responsibility of the calling host (agent). No host-specific confirmation
-UI or policy is allowed inside the core.
+The core DECLARES the risk level of every action. Hosts inject confirmation
+through `confirm_callback`. High-risk (DESTRUCTIVE) actions fail closed:
+missing confirmation, a refused callback, or a callback error all deny the
+action. Core never presents host-specific confirmation UI.
 """
 from __future__ import annotations
 
@@ -17,6 +18,14 @@ class RiskLevel(str, Enum):
                                      # modify system, send external messages
 
 
+# Higher number = more privileged / more dangerous.
+RISK_RANK: dict[RiskLevel, int] = {
+    RiskLevel.READ: 0,
+    RiskLevel.WRITE: 1,
+    RiskLevel.DESTRUCTIVE: 2,
+}
+
+
 # action name -> risk level. Providers must register their actions here.
 RISK_MAP: dict[str, RiskLevel] = {
     # browser
@@ -29,7 +38,7 @@ RISK_MAP: dict[str, RiskLevel] = {
     "fill": RiskLevel.WRITE,
     "upload": RiskLevel.WRITE,
     "download": RiskLevel.WRITE,
-    "click": RiskLevel.WRITE,          # generic click; caller may override
+    "click": RiskLevel.WRITE,          # generic click; caller may raise risk
     # windows
     "list_windows": RiskLevel.READ,
     "read_tree": RiskLevel.READ,
@@ -56,11 +65,43 @@ class RiskDecision:
     requires_confirmation: bool
 
 
+def _parse_level(value: str | RiskLevel | None) -> RiskLevel | None:
+    if value is None:
+        return None
+    if isinstance(value, RiskLevel):
+        return value
+    if not isinstance(value, str):
+        return None
+    key = value.strip().upper()
+    if key in RiskLevel.__members__:
+        return RiskLevel(key)
+    return None
+
+
+def classified_level(action: str) -> RiskLevel:
+    """Risk implied by the action name alone. Unknown actions default to WRITE."""
+    return RISK_MAP.get(action, RiskLevel.WRITE)
+
+
 def classify(action: str, override: str | None = None) -> RiskDecision:
-    """Declare risk for an action. `override` lets the task raise (never lower)
-    the level, e.g. a click that submits a payment."""
-    if override and override in RiskLevel.__members__:
-        level = RiskLevel(override)
+    """Declare risk for an action.
+
+    `override` may raise the classified level (for example a click that
+    submits a payment). It cannot lower risk below the action's classification.
+    """
+    base = classified_level(action)
+    requested = _parse_level(override)
+    if requested is not None and RISK_RANK[requested] > RISK_RANK[base]:
+        level = requested
     else:
-        level = RISK_MAP.get(action, RiskLevel.WRITE)  # unknown defaults to WRITE
-    return RiskDecision(action, level, level in (RiskLevel.WRITE, RiskLevel.DESTRUCTIVE))
+        level = base
+    return RiskDecision(
+        action,
+        level,
+        level in (RiskLevel.WRITE, RiskLevel.DESTRUCTIVE),
+    )
+
+
+def is_high_risk(decision: RiskDecision) -> bool:
+    """DESTRUCTIVE / irreversible actions require fail-closed confirmation."""
+    return decision.level == RiskLevel.DESTRUCTIVE

@@ -46,5 +46,5 @@ logs/      任务状态持久化
 ## 解耦保证
 
 - Core 无任何宿主名称、宿主配置、宿主确认 UI。
-- 确认回调由宿主经 `build_runner(confirm_callback=...)` 注入；Core 只声明风险等级。
+- 确认回调由宿主经 `build_runner(confirm_callback=...)` 注入；Core 声明风险等级，并对未确认的 DESTRUCTIVE 动作失败关闭。
 - 删除 MCP / WebMCP / UFO²(未引入) / Stagehand(未引入) 任一模块，Core 照常运行。

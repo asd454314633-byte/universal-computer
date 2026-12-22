@@ -139,6 +139,7 @@ windows: com(任务声明 use_com 时) → uia → win32 → visual(仅 --visual
 ```bash
 python tests/run_acceptance.py    # 最小真实验收：浏览器/路由/恢复/Windows UIA（自有 fixture）
 python tests/validate_routing.py  # 路由收敛离线断言（无网络、无副作用）
+python -m unittest tests.test_security_regressions  # 安全回归：失败关闭 / 风险下调 / 脱敏
 ```
 
 测试使用自有的本地 fixture 站点与自建 Win32 窗口，不触碰用户真实应用会话。
@@ -170,8 +171,9 @@ requirements.lock.txt  # 依赖锁定
 4. **WebMCP 为实验性探测**：默认关闭，探测结果仅供参考，永不阻断任务。
 5. **COM Provider 为接口 + 注册表探测**：具体应用的 COM 操作需按应用编写
    adapter（Office 等），核心不内置逐应用 COM 语义。
-6. **风险确认不在 Core 内**：Core 只声明风险等级（DESTRUCTIVE 默认返回
-   `PERMISSION_DENIED`），是否确认由调用宿主决定。
+6. **风险确认由宿主注入，Core 对高风险失败关闭**：Core 声明 READ / WRITE /
+   DESTRUCTIVE。DESTRUCTIVE 在缺少确认、确认被拒绝或非交互无法确认时返回
+   `PERMISSION_DENIED`。任务 `risk` 字段只能上调等级，不能下调。
 7. **依赖版本已锁定**：升级依赖前必须重跑 `tests/run_acceptance.py` 全部 PASS。
 8. 运行时会生成 `logs/`（任务状态）与 `evidence/`（审计日志），已在 `.gitignore`
    中排除；请按需自行清理。

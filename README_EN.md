@@ -55,9 +55,9 @@ The published Phase 1 report records **12/12 passing tests** on the author's Win
 
 ## Safety and current limits
 
-- The core marks operations as READ / WRITE / DESTRUCTIVE, but permission and confirmation must be enforced by the host; destructive operations are denied by default.
+- The core marks operations as READ / WRITE / DESTRUCTIVE. Hosts inject confirmation; destructive operations fail closed when confirmation is missing or refused, including non-interactive CLI runs. Task `risk` overrides may raise a step's level and cannot lower it.
 - Real visual-screen control, an MCP transport server, and complete per-application COM adapters are **not** included.
-- Local logs and evidence files are created during operation. Review them for sensitive data before sharing.
+- Local logs and evidence files are created during operation. Persisted action parameters are sanitized before write; still review logs before sharing.
 - Third-party Python packages are installed separately; the repository's original code is MIT licensed. See [LICENSE](LICENSE), [attribution](THIRD_PARTY_NOTICES.md), and the [development statement](ORIGINAL_DEVELOPMENT_STATEMENT.md).
 
 ## Project navigation

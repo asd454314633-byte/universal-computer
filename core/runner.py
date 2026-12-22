@@ -7,7 +7,7 @@ Task JSON format:
   "domain": "browser" | "windows" | "auto",
   "steps": [
     {"step_id": "s1", "action": "open", "params": {"url": "..."},
-     "risk": "READ" | "WRITE" | "DESTRUCTIVE" (optional override),
+     "risk": "READ" | "WRITE" | "DESTRUCTIVE" (optional raise-only override),
      "provider": "playwright" (optional pin)}
   ]
 }
@@ -23,7 +23,7 @@ from .protocol import (ActionError, ActionResult, E_PERMISSION_DENIED,
                        E_PROVIDER_UNAVAILABLE, E_RUNTIME_ERROR)
 from .recovery import run_with_recovery
 from .router import CapabilityRouter
-from .security import RiskLevel, classify
+from .security import RiskDecision, RiskLevel, classify, is_high_risk
 from .state import FAILED, RUNNING, StepRecord, SUCCESS, StateStore, TaskRecord
 
 
@@ -35,7 +35,7 @@ class TaskRunner:
         self.router = router
         self.store = StateStore(state_dir)
         self.audit = AuditLogger(audit_dir)
-        # host injects confirmation for WRITE/DESTRUCTIVE; core never prompts
+        # host injects confirmation; core never prompts
         self.confirm_callback = confirm_callback
 
     def _provider_for(self, task: TaskRecord, step: dict):
@@ -50,6 +50,38 @@ class TaskRunner:
         if decision.provider == "none":
             raise RuntimeError(decision.reason)
         return self.router.providers[decision.provider], decision.reason
+
+    def _ask_callback(self, task_id: str, step_id: str, risk: RiskDecision) -> bool:
+        if self.confirm_callback is None:
+            return False
+        try:
+            return bool(self.confirm_callback(task_id, step_id, risk))
+        except Exception:  # noqa: BLE001 - confirmation errors fail closed
+            return False
+
+    def _confirmation_granted(self, task: TaskRecord, step_id: str,
+                              risk: RiskDecision) -> bool:
+        """WRITE may proceed without a callback; DESTRUCTIVE fails closed."""
+        if is_high_risk(risk):
+            return self._ask_callback(task.task_id, step_id, risk)
+        if risk.level == RiskLevel.WRITE and self.confirm_callback is not None:
+            return self._ask_callback(task.task_id, step_id, risk)
+        return True
+
+    def _deny(self, rec: StepRecord, task: TaskRecord, action: str,
+              params: dict, risk: RiskDecision) -> StepRecord:
+        rec.status = FAILED
+        rec.finished_at = time.time()
+        rec.error = ActionError(
+            E_PERMISSION_DENIED, "detect", False, False,
+            f"confirmation missing or refused for {risk.level} action "
+            f"{action}").to_dict()
+        self.audit.log(task_id=task.task_id, step_id=rec.step_id,
+                       provider=rec.provider, action=action, target=params,
+                       success=False, duration_ms=0,
+                       fallback_reason="risk gate denied",
+                       error=rec.error, evidence=[])
+        return rec
 
     def run(self, task_def: dict) -> dict:
         task = TaskRecord(
@@ -108,6 +140,12 @@ class TaskRunner:
 
         rec = StepRecord(step_id, "-", action, params, status=RUNNING,
                          started_at=time.time())
+
+        # Fail closed before provider lookup: high-risk work must not run
+        # just because a host forgot to inject confirmation.
+        if not self._confirmation_granted(task, step_id, risk):
+            return self._deny(rec, task, action, params, risk)
+
         try:
             provider, reason = self._provider_for(task, step)
         except Exception as exc:  # noqa: BLE001
@@ -117,18 +155,6 @@ class TaskRunner:
                                     str(exc)).to_dict()
             return rec
         rec.provider = provider.name
-
-        # risk gate: core only declares; host decides confirmation
-        if risk.level in (RiskLevel.WRITE, RiskLevel.DESTRUCTIVE) \
-                and self.confirm_callback is not None:
-            if not self.confirm_callback(task.task_id, step_id, risk):
-                rec.status = FAILED
-                rec.finished_at = time.time()
-                rec.error = ActionError(E_PERMISSION_DENIED, "detect", False,
-                                        False,
-                                        f"host refused {risk.level} action "
-                                        f"{action}").to_dict()
-                return rec
 
         def attempt(is_retry: bool) -> ActionResult:
             if is_retry:

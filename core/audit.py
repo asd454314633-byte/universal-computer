@@ -3,6 +3,8 @@
 Fields: time, task_id, step_id, provider, action, target, outcome, duration_ms,
 fallback_reason, evidence paths. Evidence is kept for failures and for the
 final result of each step — never unbounded screenshot dumps.
+
+Targets and error payloads are sanitized before they are written to disk.
 """
 from __future__ import annotations
 
@@ -10,6 +12,8 @@ import json
 import os
 import time
 from typing import Optional
+
+from .redact import redact_params, redact_value
 
 
 class AuditLogger:
@@ -31,11 +35,11 @@ class AuditLogger:
             "step_id": step_id,
             "provider": provider,
             "action": action,
-            "target": target,
+            "target": redact_params(target, action=action),
             "outcome": "SUCCESS" if success else "FAILED",
             "duration_ms": duration_ms,
             "fallback_reason": fallback_reason,
-            "error": error,
+            "error": redact_value(error) if error else error,
             "evidence": (evidence or [])[:8],   # cap: keep key evidence only
         }
         with open(self._file(), "a", encoding="utf-8") as f:

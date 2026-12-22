@@ -40,6 +40,8 @@
 
 ```bash
 python tests/run_acceptance.py
+python tests/validate_routing.py
+python -m unittest tests.test_security_regressions
 ```
 
-退出码 0 = 全部 PASS。
+退出码 0 = 全部 PASS。安全回归覆盖：无确认回调时 DESTRUCTIVE 失败关闭、CLI 确认接线、禁止风险降级、审计/状态落盘前脱敏。

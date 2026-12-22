@@ -3,6 +3,8 @@
 States: PENDING -> RUNNING -> SUCCESS | FAILED | CANCELLED
 On failure the record answers: which step failed, what completed, whether the
 task can continue, whether a session re-init is required.
+
+Persisted step targets and errors are sanitized before they are written.
 """
 from __future__ import annotations
 
@@ -11,6 +13,8 @@ import os
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Optional
+
+from .redact import redact_params, redact_value
 
 PENDING = "PENDING"
 RUNNING = "RUNNING"
@@ -63,6 +67,23 @@ class TaskRecord:
         return False
 
 
+def _sanitize_persisted_task(payload: dict) -> dict:
+    """Redact secrets in a serialized task record without mutating memory."""
+    steps = []
+    for step in payload.get("steps", []):
+        if not isinstance(step, dict):
+            steps.append(step)
+            continue
+        safe = dict(step)
+        safe["target"] = redact_params(step.get("target"), action=step.get("action"))
+        if step.get("error"):
+            safe["error"] = redact_value(step.get("error"))
+        steps.append(safe)
+    out = dict(payload)
+    out["steps"] = steps
+    return out
+
+
 class StateStore:
     """Persists one JSON file per task under <base>/<task_id>.json."""
 
@@ -76,8 +97,9 @@ class StateStore:
 
     def save(self, task: TaskRecord) -> None:
         task.updated_at = time.time()
+        payload = _sanitize_persisted_task(asdict(task))
         with open(self._path(task.task_id), "w", encoding="utf-8") as f:
-            json.dump(asdict(task), f, ensure_ascii=False, indent=2, default=str)
+            json.dump(payload, f, ensure_ascii=False, indent=2, default=str)
 
     def load(self, task_id: str) -> Optional[TaskRecord]:
         p = self._path(task_id)
